@@ -49,7 +49,7 @@ async def exchange_github_code(
     payload: AuthExchangeRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    """Exchange a GitHub OAuth temporary code for a PR-Sentinel JWT session token."""
+    """Exchange a GitHub OAuth temporary code for a Anikastha JWT session token."""
     if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
