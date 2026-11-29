@@ -11,11 +11,11 @@ logger = logging.getLogger("pr_sentinel.worker")
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    logger.info("PR-Sentinel ARQ worker started up.")
+    logger.info("Anikastha ARQ worker started up.")
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
-    logger.info("PR-Sentinel ARQ worker shutting down.")
+    logger.info("Anikastha ARQ worker shutting down.")
 
 
 class WorkerSettings:
