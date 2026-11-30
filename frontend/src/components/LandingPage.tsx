@@ -47,11 +47,11 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
           </div>
           <div className="flex items-center gap-2">
             <span className="font-semibold text-sm tracking-tight text-[var(--ink-primary)]">
-              PR-Sentinel
+              Anikastha
             </span>
-            <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono border border-[var(--hairline)] bg-[var(--canvas)] text-[var(--ink-muted)] rounded-xs">
+            {/* <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono border border-[var(--hairline)] bg-[var(--canvas)] text-[var(--ink-muted)] rounded-xs">
               SPEC-2026.1
-            </span>
+            </span> */}
           </div>
         </div>
 
