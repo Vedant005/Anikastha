@@ -57,7 +57,7 @@ export function Header({
         </Link>
         <span className="text-[var(--ink-muted)]">/</span>
         <span className="text-[var(--ink-secondary)] hidden sm:inline">
-          pr-sentinel
+          anikastha
         </span>
         <span className="text-[var(--ink-muted)] hidden sm:inline">/</span>
         <span className="text-[var(--ink-primary)] font-medium">reviews</span>
@@ -125,7 +125,9 @@ export function Header({
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${
-              isRefreshing || isLoading || isRevalidating ? "animate-spin text-[var(--ink-primary)]" : ""
+              isRefreshing || isLoading || isRevalidating
+                ? "animate-spin text-[var(--ink-primary)]"
+                : ""
             }`}
           />
           <span className="hidden md:inline">SYNC</span>
