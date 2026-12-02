@@ -334,7 +334,7 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
                     adversarial_verifier_gate // LangGraph Node 4 of 5
                   </span>
                   <span className="text-[var(--ink-primary)] font-semibold">
-                    &check; PASSED VERIFICATION
+                    ✓ PASSED VERIFICATION
                   </span>
                 </div>
                 <div className="p-3 bg-[var(--canvas)] border border-[var(--hairline)] rounded-xs space-y-2">
@@ -391,7 +391,7 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
             </h3>
             <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
               Traditional AI reviewers generate unprocessable comments on line
-              coordinates outside the git diff hunk. PR-Sentinel validates every
+              coordinates outside the git diff hunk. Anikastha validates every
               finding against the diff AST before posting, avoiding GitHub API
               422 errors and developer frustration.
             </p>
@@ -457,7 +457,7 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
             BENCHMARK ANALYSIS
           </span>
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            How PR-Sentinel Compares
+            How Anikastha Compares
           </h2>
         </div>
 
@@ -467,7 +467,7 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
               <tr className="border-b border-[var(--hairline)] bg-[var(--canvas)] text-[var(--ink-muted)]">
                 <th className="p-3.5 font-medium">Capability</th>
                 <th className="p-3.5 font-semibold text-[var(--ink-primary)]">
-                  PR-Sentinel
+                  Anikastha
                 </th>
                 <th className="p-3.5 font-medium">Generic LLM PR Bots</th>
                 <th className="p-3.5 font-medium">Legacy Static SAST</th>
@@ -479,13 +479,13 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
                   Diff Hunk Line Verification
                 </td>
                 <td className="p-3.5 font-semibold text-[var(--ink-primary)]">
-                  &check; Pinned & Verified
+                  ✓ Pinned & Verified
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">
-                  &cross; Prone to 422 drift
+                  ✗ Prone to 422 drift
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">
-                  &cross; Whole file only
+                  ✗ Whole file only
                 </td>
               </tr>
               <tr>
@@ -493,13 +493,13 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
                   Adversarial False-Positive Gate
                 </td>
                 <td className="p-3.5 font-semibold text-[var(--ink-primary)]">
-                  &check; LangGraph Gate
+                  ✓ LangGraph Gate
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">
-                  &cross; High noise ratio
+                  ✗ High noise ratio
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">
-                  &cross; Hardcoded rules
+                  ✗ Hardcoded rules
                 </td>
               </tr>
               <tr>
@@ -507,13 +507,13 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
                   Tree-Sitter AST Structural Analysis
                 </td>
                 <td className="p-3.5 font-semibold text-[var(--ink-primary)]">
-                  &check; Native AST Trees
+                  ✓ Native AST Trees
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">
-                  &cross; Raw string prompt
+                  ✗ Raw string prompt
                 </td>
                 <td className="p-3.5 text-[var(--ink-primary)]">
-                  &check; Static trees
+                  ✓ Static trees
                 </td>
               </tr>
               <tr>
@@ -521,13 +521,13 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
                   Automated Code Fix Suggestions
                 </td>
                 <td className="p-3.5 font-semibold text-[var(--ink-primary)]">
-                  &check; GitHub ````suggestion
+                  ✓ GitHub suggestion
                 </td>
                 <td className="p-3.5 text-[var(--ink-secondary)]">
                   Vague advice
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">
-                  &cross; Warning only
+                  ✗ Warning only
                 </td>
               </tr>
               <tr>
@@ -535,7 +535,7 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
                   Multi-Tenant Installation Isolation
                 </td>
                 <td className="p-3.5 font-semibold text-[var(--ink-primary)]">
-                  &check; GitHub OAuth Scoped
+                  ✓ GitHub OAuth Scoped
                 </td>
                 <td className="p-3.5 text-[var(--ink-muted)]">Single tenant</td>
                 <td className="p-3.5 text-[var(--ink-secondary)]">
