@@ -29,9 +29,13 @@ def test_generate_app_jwt(rsa_key_pair):
 
 
 @pytest.mark.asyncio
-async def test_get_installation_access_token(rsa_key_pair):
+async def test_get_installation_access_token(rsa_key_pair, monkeypatch):
+    from app.core import cache
+    from tests.conftest import FakeRedis
+
     pem_bytes, _ = rsa_key_pair
     clear_token_cache()
+    monkeypatch.setattr(cache, "get_redis_client", AsyncMock(return_value=FakeRedis()))
 
     mock_response = {
         "token": "ghs_test_token_abcdef123456",
