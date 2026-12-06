@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 import uuid
@@ -11,6 +12,7 @@ from app.analyzer.context_builder import RepositoryContextBuilder
 from app.analyzer.dependency_parser import DependencyParser
 from app.analyzer.license_checker import LicenseChecker
 from app.analyzer.osv_client import OSVClient
+from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.redis import get_redis_client
 from app.github.client import GitHubClient
@@ -24,6 +26,51 @@ from app.review_engine.state import ReviewState
 from app.schemas.dependency import Dependency, LicenseCheckResult, Vulnerability
 
 logger = logging.getLogger("pr_sentinel.worker")
+settings = get_settings()
+
+SKIPPED_AST_FILENAMES = {
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "uv.lock",
+    "cargo.lock",
+    "gemfile.lock",
+    "composer.lock",
+}
+
+
+def _should_skip_ast_context(file_path: str) -> bool:
+    """Skip AST context building for lockfiles and minified bundles."""
+    lower = file_path.lower().replace("\\", "/")
+    base = lower.rsplit("/", 1)[-1]
+    return (
+        base in SKIPPED_AST_FILENAMES
+        or lower.endswith(".min.js")
+        or lower.endswith(".min.css")
+    )
+
+
+async def _fetch_file_content_bounded(
+    semaphore: asyncio.Semaphore,
+    gh_client: GitHubClient,
+    owner: str,
+    repo_name: str,
+    path: str,
+    ref: str,
+) -> str | None:
+    """Fetch a single file's content from GitHub bounded by a concurrency semaphore."""
+    async with semaphore:
+        try:
+            return await gh_client.get_file_content(
+                owner=owner,
+                repo=repo_name,
+                path=path,
+                ref=ref,
+            )
+        except Exception as exc:
+            logger.warning("Failed to fetch content for %s: %s", path, exc)
+            return None
 
 
 async def _get_latest_pr_sha(repo_id: uuid.UUID, pull_number: int) -> str | None:
@@ -112,46 +159,49 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
                 diff_files = DiffParser.parse_diff(diff_text)
                 logger.info("Parsed %d modified files from git diff.", len(diff_files))
 
-                # 3. Security intelligence & context extraction
+                # 3. Security intelligence & context extraction (parallel file fetch + batched dep/license)
                 file_contexts: list[dict[str, Any]] = []
                 all_dependencies: list[Dependency] = []
                 vulnerabilities: list[Vulnerability] = []
                 license_alerts: list[LicenseCheckResult] = []
 
-                osv_client = OSVClient()
-                license_checker = LicenseChecker()
+                active_diff_files = [
+                    df for df in diff_files if df.status != "deleted" and not df.is_binary
+                ]
 
-                for df in diff_files:
-                    if df.status == "deleted" or df.is_binary:
-                        continue
+                fetch_semaphore = asyncio.Semaphore(settings.GITHUB_FETCH_CONCURRENCY)
+                file_contents = await asyncio.gather(
+                    *[
+                        _fetch_file_content_bounded(
+                            semaphore=fetch_semaphore,
+                            gh_client=gh_client,
+                            owner=owner,
+                            repo_name=repo_name,
+                            path=df.new_path,
+                            ref=review_run.commit_sha,
+                        )
+                        for df in active_diff_files
+                    ]
+                )
 
-                    # Fetch full file content at head ref
-                    content = await gh_client.get_file_content(
-                        owner=owner,
-                        repo=repo_name,
-                        path=df.new_path,
-                        ref=review_run.commit_sha,
-                    )
-
-                    # Check for package manifests
+                for df, content in zip(active_diff_files, file_contents):
                     if DependencyParser.is_manifest_file(df.new_path):
                         deps = DependencyParser.parse_manifest(df.new_path, content or "")
                         all_dependencies.extend(deps)
 
-                        # Check for vulnerabilities and licenses
-                        if deps:
-                            pkg_vulns = await osv_client.query_batch(deps, fetch_details=False)
-                            vulnerabilities.extend(pkg_vulns)
+                    if not _should_skip_ast_context(df.new_path):
+                        f_ctx = RepositoryContextBuilder.build_file_context(df, content)
+                        file_contexts.append(f_ctx.model_dump())
 
-                            pkg_licenses = await license_checker.check_dependencies(
-                                deps,
+                if all_dependencies:
+                    async with OSVClient() as osv_client, LicenseChecker() as license_checker:
+                        vulnerabilities, license_alerts = await asyncio.gather(
+                            osv_client.query_batch(all_dependencies, fetch_details=False),
+                            license_checker.check_dependencies(
+                                all_dependencies,
                                 prohibited_licenses=policy_dict.get("prohibited_licenses", []),
-                            )
-                            license_alerts.extend(pkg_licenses)
-
-                    # Build Tree-sitter AST and context
-                    f_ctx = RepositoryContextBuilder.build_file_context(df, content)
-                    file_contexts.append(f_ctx.model_dump())
+                            ),
+                        )
 
                 # 4. Prepare LangGraph Review State
                 initial_state: ReviewState = {
