@@ -14,6 +14,7 @@ from app.analyzer.license_checker import LicenseChecker
 from app.analyzer.osv_client import OSVClient
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
+from app.core.events import publish_review_event
 from app.core.redis import get_redis_client
 from app.github.client import GitHubClient
 from app.github.diff_parser import DiffParser
@@ -122,12 +123,14 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
             review_run.error_message = f"Superseded by newer commit {latest_sha[:7]}"
             review_run.completed_at = datetime.now(UTC)
             await session.commit()
+            await publish_review_event(review_run)
             return {"status": "cancelled", "run_id": run_id, "reason": "superseded_before_start"}
 
         # Update status to PROCESSING
         review_run.status = "PROCESSING"
         review_run.started_at = datetime.now(UTC)
         await session.commit()
+        await publish_review_event(review_run)
 
         repo = review_run.repository
         policy = repo.policy
@@ -266,6 +269,7 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
                     )
                     review_run.completed_at = datetime.now(UTC)
                     await session.commit()
+                    await publish_review_event(review_run)
                     return {
                         "status": "cancelled",
                         "run_id": run_id,
@@ -305,6 +309,7 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
                 review_run.execution_time_ms = execution_time
                 review_run.completed_at = datetime.now(UTC)
                 await session.commit()
+                await publish_review_event(review_run)
 
                 logger.info(
                     "Review completed for run_id=%s with verdict=%s (%d findings, %dms)",
@@ -330,4 +335,5 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
             review_run.completed_at = datetime.now(UTC)
             review_run.execution_time_ms = execution_time
             await session.commit()
+            await publish_review_event(review_run)
             return {"status": "failed", "run_id": run_id, "error": str(exc)}
