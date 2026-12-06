@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
     WEBHOOK_DELIVERY_TTL_SECONDS: int = 86400  # 24 hours for X-GitHub-Delivery idempotency
     PR_DEBOUNCE_SECONDS: int = 5  # Defer window for rapid synchronize pushes
+    OSV_CACHE_TTL_SECONDS: int = 21600  # 6 hours for OSV vulnerability details
+    LICENSE_CACHE_TTL_SECONDS: int = 86400  # 24 hours for SPDX package licenses
 
     # Concurrency & Scaling Limits
     GITHUB_FETCH_CONCURRENCY: int = 10
