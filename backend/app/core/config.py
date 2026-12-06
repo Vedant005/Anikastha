@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     WEBHOOK_DELIVERY_TTL_SECONDS: int = 86400  # 24 hours for X-GitHub-Delivery idempotency
     PR_DEBOUNCE_SECONDS: int = 5  # Defer window for rapid synchronize pushes
 
+    # Concurrency & Scaling Limits
+    GITHUB_FETCH_CONCURRENCY: int = 10
+    LLM_HUNK_CONCURRENCY: int = 5
+    MAX_HUNKS_PER_PR: int = 100
+
     # GitHub App Integration
     GITHUB_APP_ID: str = ""
     GITHUB_APP_PRIVATE_KEY_PATH: str = "./github_app_private_key.pem"
