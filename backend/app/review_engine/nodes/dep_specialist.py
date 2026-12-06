@@ -35,6 +35,11 @@ async def dep_specialist_node(state: ReviewState) -> dict[str, Any]:
         llm = None
         structured_llm = None
 
+    fallback_llm = LLMFactory.get_fallback_chat_model()
+    fallback_structured_llm = (
+        fallback_llm.with_structured_output(DependencySecurityReport) if fallback_llm else None
+    )
+
     user_prompt = format_dep_specialist_prompt(
         vulnerabilities=vulnerabilities,
         license_alerts=license_alerts,
@@ -43,11 +48,14 @@ async def dep_specialist_node(state: ReviewState) -> dict[str, Any]:
 
     try:
         if structured_llm:
-            response: DependencySecurityReport = await structured_llm.ainvoke(
+            response: DependencySecurityReport = await LLMFactory.ainvoke_with_retry(
+                structured_llm,
                 [
                     SystemMessage(content=DEP_SPECIALIST_SYSTEM_PROMPT),
                     HumanMessage(content=user_prompt),
-                ]
+                ],
+                fallback_runnable=fallback_structured_llm,
+                operation_name="dep_specialist",
             )
             for finding in response.findings:
                 raw_findings.append(finding)

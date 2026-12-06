@@ -24,6 +24,8 @@ async def _analyze_hunk(
     file_path: str,
     language: str,
     h_ctx: dict[str, Any],
+    fallback_structured_llm: Any | None = None,
+    fallback_llm: Any | None = None,
 ) -> list[RawFinding]:
     """Analyze a single diff hunk with bounded concurrency."""
     hunk = h_ctx.get("hunk", {})
@@ -48,14 +50,24 @@ async def _analyze_hunk(
     async with semaphore:
         try:
             if structured_llm is not None:
-                response: CodeSecurityReport = await structured_llm.ainvoke(messages)
+                response: CodeSecurityReport = await LLMFactory.ainvoke_with_retry(
+                    structured_llm,
+                    messages,
+                    fallback_runnable=fallback_structured_llm,
+                    operation_name=f"code_specialist({file_path})",
+                )
                 findings: list[RawFinding] = []
                 for finding in response.findings:
                     finding.file_path = file_path
                     findings.append(finding)
                 return findings
             elif llm is not None:
-                res = await llm.ainvoke(messages)
+                res = await LLMFactory.ainvoke_with_retry(
+                    llm,
+                    messages,
+                    fallback_runnable=fallback_llm,
+                    operation_name=f"code_specialist_raw({file_path})",
+                )
                 logger.debug("Raw LLM response: %s", res.content)
         except Exception as exc:
             logger.error("Error running code_specialist on %s: %s", file_path, exc)
@@ -102,6 +114,11 @@ async def code_specialist_node(state: ReviewState) -> dict[str, Any]:
         )
         hunk_tasks = hunk_tasks[: settings.MAX_HUNKS_PER_PR]
 
+    fallback_llm = LLMFactory.get_fallback_chat_model()
+    fallback_structured_llm = (
+        fallback_llm.with_structured_output(CodeSecurityReport) if fallback_llm else None
+    )
+
     semaphore = asyncio.Semaphore(settings.LLM_HUNK_CONCURRENCY)
     results = await asyncio.gather(
         *[
@@ -112,6 +129,8 @@ async def code_specialist_node(state: ReviewState) -> dict[str, Any]:
                 file_path=file_path,
                 language=language,
                 h_ctx=h_ctx,
+                fallback_structured_llm=fallback_structured_llm,
+                fallback_llm=fallback_llm,
             )
             for file_path, language, h_ctx in hunk_tasks
         ]

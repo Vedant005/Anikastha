@@ -45,6 +45,11 @@ async def verifier_node(state: ReviewState) -> dict[str, Any]:
         logger.warning("Could not initialize structured LLM on verifier: %s", exc)
         structured_llm = None
 
+    fallback_llm = LLMFactory.get_fallback_chat_model()
+    fallback_structured_llm = (
+        fallback_llm.with_structured_output(VerificationReport) if fallback_llm else None
+    )
+
     user_prompt = format_verifier_prompt(
         candidate_findings=candidate_dicts,
         valid_diff_lines_by_file=valid_lines_serializable,
@@ -54,11 +59,14 @@ async def verifier_node(state: ReviewState) -> dict[str, Any]:
 
     try:
         if structured_llm:
-            report: VerificationReport = await structured_llm.ainvoke(
+            report: VerificationReport = await LLMFactory.ainvoke_with_retry(
+                structured_llm,
                 [
                     SystemMessage(content=VERIFIER_SYSTEM_PROMPT),
                     HumanMessage(content=user_prompt),
-                ]
+                ],
+                fallback_runnable=fallback_structured_llm,
+                operation_name="verifier",
             )
             raw_verified = report.verified_findings
         else:
