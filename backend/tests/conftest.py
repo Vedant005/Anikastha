@@ -19,7 +19,7 @@ os.environ["REDIS_URL"] = "redis://localhost:6379/0"
 os.environ["GITHUB_WEBHOOK_SECRET"] = "test_webhook_secret_key_123"
 os.environ["GITHUB_APP_ID"] = "12345"
 
-from app.api.deps import get_arq_pool, get_db
+from app.api.deps import get_arq_pool, get_db, get_redis_client
 from app.core.database import Base
 from app.main import app
 
@@ -71,6 +71,34 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+class FakeRedis:
+    """In-memory async Redis stub for unit/integration tests."""
+
+    def __init__(self) -> None:
+        self._store: dict[str, str] = {}
+
+    async def get(self, key: str) -> str | None:
+        return self._store.get(key)
+
+    async def set(
+        self,
+        key: str,
+        value: str,
+        ex: int | None = None,
+        nx: bool = False,
+    ) -> bool | None:
+        if nx and key in self._store:
+            return None
+        self._store[key] = value
+        return True
+
+
+@pytest.fixture
+def mock_redis_client() -> FakeRedis:
+    """In-memory FakeRedis client."""
+    return FakeRedis()
+
+
 @pytest.fixture
 def mock_arq_pool():
     """Mock ARQ Redis connection pool."""
@@ -80,8 +108,12 @@ def mock_arq_pool():
 
 
 @pytest.fixture
-async def client(db_session: AsyncSession, mock_arq_pool) -> AsyncGenerator[AsyncClient, None]:
-    """Test HTTP client with overridden DB session and ARQ queue dependencies."""
+async def client(
+    db_session: AsyncSession,
+    mock_arq_pool,
+    mock_redis_client: FakeRedis,
+) -> AsyncGenerator[AsyncClient, None]:
+    """Test HTTP client with overridden DB session, ARQ queue, and Redis dependencies."""
 
     async def override_get_db():
         yield db_session
@@ -89,8 +121,12 @@ async def client(db_session: AsyncSession, mock_arq_pool) -> AsyncGenerator[Asyn
     async def override_get_arq_pool():
         return mock_arq_pool
 
+    async def override_get_redis_client():
+        return mock_redis_client
+
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_arq_pool] = override_get_arq_pool
+    app.dependency_overrides[get_redis_client] = override_get_redis_client
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
