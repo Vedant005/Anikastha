@@ -6,11 +6,13 @@ from pathlib import Path
 import httpx
 import jwt
 
+from app.core.cache import cache_get_json, cache_set_json
 from app.core.config import get_settings
 
 settings = get_settings()
 
-# In-memory cache for installation tokens: {installation_id: (token, expire_timestamp)}
+# Bounded L1 fallback cache for installation tokens: {installation_id: (token, expire_timestamp)}
+_MAX_LOCAL_CACHE_SIZE = 1024
 _token_cache: dict[int, tuple[str, float]] = {}
 
 
@@ -65,9 +67,20 @@ async def get_installation_access_token(
 ) -> str:
     """
     Get or refresh an installation access token for a specific installation ID.
-    Caches tokens until 5 minutes before expiration.
+    Checks shared Redis cache first, then bounded L1 fallback, refreshing 5 minutes before expiry.
     """
     now = time.time()
+    redis_key = f"github:inst_token:{installation_id}"
+
+    # 1. Check shared Redis cache first
+    cached = await cache_get_json(redis_key)
+    if isinstance(cached, dict):
+        token = cached.get("token")
+        expires_at = cached.get("expires_at", 0.0)
+        if token and (expires_at - now > 300):
+            return token
+
+    # 2. Check bounded L1 fallback cache
     if installation_id in _token_cache:
         token, expires_at = _token_cache[installation_id]
         if expires_at - now > 300:  # Valid for more than 5 minutes
@@ -93,6 +106,15 @@ async def get_installation_access_token(
         dt = datetime.fromisoformat(expires_at_str.replace("Z", "+00:00"))
         expires_timestamp = dt.timestamp()
 
+        ttl_seconds = max(0, int(expires_timestamp - now - 300))
+        await cache_set_json(
+            redis_key,
+            {"token": token, "expires_at": expires_timestamp},
+            ttl_seconds=ttl_seconds,
+        )
+
+        if len(_token_cache) >= _MAX_LOCAL_CACHE_SIZE:
+            _token_cache.pop(next(iter(_token_cache)))
         _token_cache[installation_id] = (token, expires_timestamp)
         return token
     finally:
