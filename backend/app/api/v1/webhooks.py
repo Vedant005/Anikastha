@@ -1,13 +1,15 @@
 import json
 import logging
+from datetime import timedelta
 from typing import Any
 
 from arq.connections import ArqRedis
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from redis.asyncio import Redis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_arq_pool, get_db
+from app.api.deps import get_arq_pool, get_db, get_redis_client
 from app.core.config import get_settings
 from app.core.security import verify_github_signature
 from app.models.policy import Policy
@@ -71,6 +73,7 @@ async def handle_github_webhook(
     x_github_delivery: str | None = Header(None, alias="X-GitHub-Delivery"),
     db: AsyncSession = Depends(get_db),
     arq_pool: ArqRedis = Depends(get_arq_pool),
+    redis: Redis = Depends(get_redis_client),
 ) -> dict[str, Any]:
     """
     Ingests GitHub App Webhooks:
@@ -98,6 +101,24 @@ async def handle_github_webhook(
     if x_github_event == "ping":
         logger.info("GitHub ping event received for delivery=%s", x_github_delivery)
         return {"status": "pong", "delivery": x_github_delivery}
+
+    # 2b. Webhook Delivery Idempotency (Duplicate Filtering)
+    if x_github_delivery:
+        try:
+            is_new_delivery = await redis.set(
+                f"webhook:delivery:{x_github_delivery}",
+                "1",
+                ex=settings.WEBHOOK_DELIVERY_TTL_SECONDS,
+                nx=True,
+            )
+            if not is_new_delivery:
+                logger.info("Duplicate webhook delivery ignored: %s", x_github_delivery)
+                return {"status": "duplicate", "delivery": x_github_delivery}
+        except Exception as redis_exc:
+            logger.warning(
+                "Redis delivery deduplication check failed (proceeding fail-open): %s",
+                redis_exc,
+            )
 
     # 3. App Installation Events (When user installs the GitHub App on repositories)
     if x_github_event in ("installation", "installation_repositories"):
@@ -191,18 +212,53 @@ async def handle_github_webhook(
             status="PENDING",
         )
         db.add(review_run)
+        await db.flush()
+
+        # Supersede any older PENDING review runs for this same PR
+        await db.execute(
+            update(ReviewRun)
+            .where(
+                ReviewRun.repository_id == repo.id,
+                ReviewRun.pull_number == pr_data.number,
+                ReviewRun.status == "PENDING",
+                ReviewRun.id != review_run.id,
+            )
+            .values(
+                status="CANCELLED",
+                error_message=f"Superseded by newer commit {pr_data.head.sha[:7]}",
+            )
+        )
+
         await db.commit()
         await db.refresh(review_run)
 
-        # Enqueue ARQ job
+        # Record latest commit SHA in Redis for worker-side stale-commit checks
+        try:
+            await redis.set(
+                f"pr:latest_sha:{repo.id}:{pr_data.number}",
+                pr_data.head.sha,
+                ex=86400,
+            )
+        except Exception as redis_exc:
+            logger.warning("Failed to store latest PR SHA in Redis: %s", redis_exc)
+
+        # Enqueue ARQ job (debounce rapid synchronize pushes)
         run_id_str = str(review_run.id)
         try:
-            await arq_pool.enqueue_job("process_pull_request_review", run_id=run_id_str)
+            if action == "synchronize" and settings.PR_DEBOUNCE_SECONDS > 0:
+                await arq_pool.enqueue_job(
+                    "process_pull_request_review",
+                    run_id=run_id_str,
+                    _defer_by=timedelta(seconds=settings.PR_DEBOUNCE_SECONDS),
+                )
+            else:
+                await arq_pool.enqueue_job("process_pull_request_review", run_id=run_id_str)
             logger.info(
-                "Enqueued PR review job for %s #%d (run_id=%s)",
+                "Enqueued PR review job for %s #%d (run_id=%s, action=%s)",
                 repo.full_name,
                 review_run.pull_number,
                 run_id_str,
+                action,
             )
         except Exception as queue_exc:
             logger.error("Failed to enqueue ARQ job: %s", queue_exc)
