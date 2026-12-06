@@ -1,8 +1,10 @@
 import logging
+from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from app.core.config import Settings, get_settings
+from app.core.retry import is_retryable_llm_exception, retry_async
 
 logger = logging.getLogger("pr_sentinel.llm_factory")
 
@@ -130,4 +132,64 @@ class LLMFactory:
             raise ValueError(
                 f"Unsupported LLM provider '{prov}'. "
                 "Supported options: gemini, openai, anthropic, groq, openrouter, huggingface, custom"
+            )
+
+    @classmethod
+    def get_fallback_chat_model(cls, settings: Settings | None = None) -> BaseChatModel | None:
+        """Return a secondary chat model if LLM_FALLBACK_PROVIDER is configured."""
+        cfg = settings or get_settings()
+        fallback_prov = (cfg.LLM_FALLBACK_PROVIDER or "").strip().lower()
+        if not fallback_prov or fallback_prov == cfg.LLM_PROVIDER.lower():
+            return None
+        try:
+            return cls.get_chat_model(
+                settings=cfg,
+                provider=fallback_prov,
+                model_name=cfg.LLM_FALLBACK_MODEL or None,
+            )
+        except Exception as exc:
+            logger.warning("Could not initialize fallback LLM provider '%s': %s", fallback_prov, exc)
+            return None
+
+    @classmethod
+    async def ainvoke_with_retry(
+        cls,
+        runnable: Any,
+        messages: list[Any],
+        *,
+        fallback_runnable: Any | None = None,
+        settings: Settings | None = None,
+        operation_name: str = "LLM ainvoke",
+    ) -> Any:
+        """
+        Invoke an LLM runnable with exponential backoff on rate limits/transient errors,
+        falling back to a secondary provider if configured and primary fails.
+        """
+        cfg = settings or get_settings()
+        try:
+            return await retry_async(
+                lambda: runnable.ainvoke(messages),
+                max_retries=cfg.LLM_MAX_RETRIES,
+                base_delay=cfg.RETRY_BASE_DELAY_SECONDS,
+                max_delay=cfg.RETRY_MAX_DELAY_SECONDS,
+                should_retry=is_retryable_llm_exception,
+                logger=logger,
+                operation_name=operation_name,
+            )
+        except Exception as primary_exc:
+            if fallback_runnable is None:
+                raise
+            logger.warning(
+                "Primary %s failed (%s); falling back to secondary LLM provider.",
+                operation_name,
+                primary_exc,
+            )
+            return await retry_async(
+                lambda: fallback_runnable.ainvoke(messages),
+                max_retries=cfg.LLM_MAX_RETRIES,
+                base_delay=cfg.RETRY_BASE_DELAY_SECONDS,
+                max_delay=cfg.RETRY_MAX_DELAY_SECONDS,
+                should_retry=is_retryable_llm_exception,
+                logger=logger,
+                operation_name=f"{operation_name} (fallback)",
             )
