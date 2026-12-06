@@ -223,3 +223,87 @@ async def test_full_review_engine_graph_execution():
     assert final_state["verdict"] == "APPROVE"
     assert len(final_state["verified_findings"]) == 0
     assert "PR-Sentinel Security Review" in final_state["summary_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_code_specialist_parallel_hunks_respects_concurrency_and_cap(monkeypatch):
+    import asyncio
+    from unittest.mock import MagicMock
+
+    from app.review_engine.nodes import code_specialist
+    from app.review_engine.prompts.code_security import CodeSecurityReport
+
+    active_calls = 0
+    max_active_calls = 0
+    call_count = 0
+
+    class FakeStructuredLLM:
+        async def ainvoke(self, messages):
+            nonlocal active_calls, max_active_calls, call_count
+            call_count += 1
+            current_id = call_count
+            active_calls += 1
+            max_active_calls = max(max_active_calls, active_calls)
+            try:
+                await asyncio.sleep(0.03)
+                if current_id == 2:
+                    raise RuntimeError("Simulated transient hunk error")
+                return CodeSecurityReport(
+                    findings=[
+                        RawFinding(
+                            category="CODE_SECURITY",
+                            severity="HIGH",
+                            title=f"Issue #{current_id}",
+                            description="Test finding",
+                            file_path="wrong/path.py",
+                            line_start=10,
+                        )
+                    ]
+                )
+            finally:
+                active_calls -= 1
+
+    fake_llm = MagicMock()
+    fake_llm.with_structured_output.return_value = FakeStructuredLLM()
+
+    monkeypatch.setattr(code_specialist.LLMFactory, "get_chat_model", classmethod(lambda cls: fake_llm))
+    monkeypatch.setattr(code_specialist.settings, "LLM_HUNK_CONCURRENCY", 2)
+    monkeypatch.setattr(code_specialist.settings, "MAX_HUNKS_PER_PR", 5)
+
+    def make_hunk(idx: int):
+        return {
+            "hunk": {"lines": [{"type": "add", "content": f"x = {idx}"}]},
+            "surrounding_code": "def f(): pass",
+        }
+
+    # 6 hunks total -> capped at MAX_HUNKS_PER_PR=5
+    state: ReviewState = {
+        "repo_name": "acme/api",
+        "pull_number": 7,
+        "commit_sha": "sha123",
+        "diff_files": [],
+        "file_contexts": [
+            {"file_path": "app/a.py", "language": "python", "hunk_contexts": [make_hunk(1), make_hunk(2), make_hunk(3)]},
+            {"file_path": "app/b.py", "language": "python", "hunk_contexts": [make_hunk(4), make_hunk(5), make_hunk(6)]},
+        ],
+        "dependencies": [],
+        "vulnerabilities": [],
+        "license_alerts": [],
+        "policy": {},
+        "raw_findings": [],
+        "synthesized_findings": [],
+        "verified_findings": [],
+        "verdict": "",
+        "summary_markdown": "",
+    }
+
+    result = await code_specialist.code_specialist_node(state)
+    findings = result["raw_findings"]
+
+    # 5 hunks run (capped at 5), 1 raised -> 4 findings returned
+    assert call_count == 5
+    assert len(findings) == 4
+    # Concurrent execution happened (>1) and respected semaphore cap (<=2)
+    assert max_active_calls == 2
+    # file_path was normalized from f_ctx
+    assert {f.file_path for f in findings} == {"app/a.py", "app/b.py"}
