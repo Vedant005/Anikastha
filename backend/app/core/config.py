@@ -49,6 +49,14 @@ class Settings(BaseSettings):
     LLM_HUNK_CONCURRENCY: int = 5
     MAX_HUNKS_PER_PR: int = 100
 
+    # Rate-Limit Retries & Fallback
+    HTTP_MAX_RETRIES: int = 3
+    LLM_MAX_RETRIES: int = 3
+    RETRY_BASE_DELAY_SECONDS: float = 1.0
+    RETRY_MAX_DELAY_SECONDS: float = 30.0
+    LLM_FALLBACK_PROVIDER: str = ""
+    LLM_FALLBACK_MODEL: str = ""
+
     # GitHub App Integration
     GITHUB_APP_ID: str = ""
     GITHUB_APP_PRIVATE_KEY_PATH: str = "./github_app_private_key.pem"
