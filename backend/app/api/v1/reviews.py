@@ -1,5 +1,7 @@
 import asyncio
 import json
+import logging
+import time
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Annotated
@@ -13,11 +15,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_arq_pool, get_current_user_optional, get_db, get_redis_client
+from app.core.events import (
+    TERMINAL_REVIEW_STATUSES,
+    build_review_event_payload,
+    publish_review_event,
+    review_channel,
+)
 from app.models.repository import Repository
 from app.models.review_run import ReviewRun
 from app.models.user import User
 from app.schemas.review_run import ReviewRunRead
 
+logger = logging.getLogger("pr_sentinel.reviews")
 router = APIRouter(prefix="/reviews", tags=["Reviews"])
 
 
@@ -148,6 +157,7 @@ async def rerun_review(
         pass
 
     await arq_pool.enqueue_job("process_pull_request_review", run_id=str(review_id))
+    await publish_review_event(review_run, redis=redis)
     return {"status": "queued", "run_id": str(review_id)}
 
 
@@ -158,39 +168,83 @@ async def rerun_review(
 async def stream_review_events(
     review_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis_client),
 ) -> StreamingResponse:
-    """Stream real-time status updates for a review run via Server-Sent Events."""
+    """Stream real-time status updates for a review run via Redis Pub/Sub (with DB fallback)."""
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        max_iterations = 60  # max 2 minutes of streaming
-        for _ in range(max_iterations):
-            result = await db.execute(
-                select(ReviewRun)
-                .options(selectinload(ReviewRun.findings))
-                .where(ReviewRun.id == review_id)
+        # 1. Single initial snapshot from database
+        result = await db.execute(select(ReviewRun).where(ReviewRun.id == review_id))
+        run = result.scalar_one_or_none()
+        if not run:
+            yield f"data: {json.dumps({'error': 'not_found'})}\n\n"
+            return
+
+        initial_payload = build_review_event_payload(run)
+        yield f"data: {json.dumps(initial_payload)}\n\n"
+
+        if run.status in TERMINAL_REVIEW_STATUSES:
+            return
+
+        # 2. Subscribe to Redis Pub/Sub push updates (zero DB polling)
+        channel = review_channel(review_id)
+        deadline = time.monotonic() + 120.0
+        pubsub = None
+        try:
+            pubsub = redis.pubsub()
+            await pubsub.subscribe(channel)
+
+            while time.monotonic() < deadline:
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True,
+                    timeout=15.0,
+                )
+                if msg is None:
+                    yield ": keep-alive\n\n"
+                    continue
+
+                raw_data = msg.get("data")
+                if isinstance(raw_data, bytes):
+                    raw_data = raw_data.decode("utf-8")
+                if not isinstance(raw_data, str):
+                    raw_data = json.dumps(raw_data)
+
+                yield f"data: {raw_data}\n\n"
+
+                try:
+                    parsed = json.loads(raw_data)
+                    if parsed.get("status") in TERMINAL_REVIEW_STATUSES:
+                        return
+                except Exception:
+                    pass
+            return
+        except Exception as exc:
+            logger.warning(
+                "Redis Pub/Sub SSE failed for review_id=%s (%s); falling back to DB polling.",
+                review_id,
+                exc,
             )
-            run = result.scalar_one_or_none()
-            if not run:
+        finally:
+            if pubsub is not None:
+                try:
+                    await pubsub.unsubscribe(channel)
+                    await pubsub.close()
+                except Exception:
+                    pass
+
+        # 3. Degraded fallback: bounded DB polling only if Redis Pub/Sub is unavailable
+        for _ in range(60):
+            await asyncio.sleep(1.5)
+            db.expire_all()
+            res = await db.execute(select(ReviewRun).where(ReviewRun.id == review_id))
+            polled_run = res.scalar_one_or_none()
+            if not polled_run:
                 yield f"data: {json.dumps({'error': 'not_found'})}\n\n"
                 break
 
-            payload = {
-                "id": str(run.id),
-                "status": run.status,
-                "verdict": run.verdict,
-                "total_findings": run.total_findings,
-                "critical_count": run.critical_count,
-                "high_count": run.high_count,
-                "medium_count": run.medium_count,
-                "low_count": run.low_count,
-                "execution_time_ms": run.execution_time_ms,
-            }
-            yield f"data: {json.dumps(payload)}\n\n"
-
-            if run.status in ("COMPLETED", "FAILED", "CANCELLED"):
+            yield f"data: {json.dumps(build_review_event_payload(polled_run))}\n\n"
+            if polled_run.status in TERMINAL_REVIEW_STATUSES:
                 break
-
-            await asyncio.sleep(1.5)
 
     return StreamingResponse(
         event_generator(),
