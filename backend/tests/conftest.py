@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock
@@ -71,11 +72,47 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         yield session
 
 
+class FakePubSub:
+    """In-memory async Redis Pub/Sub stub for unit/integration tests."""
+
+    def __init__(self, broker: "FakeRedis") -> None:
+        self._broker = broker
+        self._channels: set[str] = set()
+        self._queue: asyncio.Queue[dict[str, str]] = asyncio.Queue()
+
+    async def subscribe(self, *channels: str) -> None:
+        for ch in channels:
+            self._channels.add(ch)
+            self._broker._subscribers.setdefault(ch, set()).add(self._queue)
+
+    async def unsubscribe(self, *channels: str) -> None:
+        for ch in channels:
+            self._channels.discard(ch)
+            subs = self._broker._subscribers.get(ch)
+            if subs:
+                subs.discard(self._queue)
+
+    async def get_message(
+        self, ignore_subscribe_messages: bool = True, timeout: float = 0.0
+    ) -> dict[str, str] | None:
+        try:
+            if timeout and timeout > 0:
+                return await asyncio.wait_for(self._queue.get(), timeout=timeout)
+            return self._queue.get_nowait()
+        except (TimeoutError, asyncio.QueueEmpty):
+            return None
+
+    async def close(self) -> None:
+        for ch in list(self._channels):
+            await self.unsubscribe(ch)
+
+
 class FakeRedis:
     """In-memory async Redis stub for unit/integration tests."""
 
     def __init__(self) -> None:
         self._store: dict[str, str] = {}
+        self._subscribers: dict[str, set[asyncio.Queue[dict[str, str]]]] = {}
 
     async def get(self, key: str) -> str | None:
         return self._store.get(key)
@@ -91,6 +128,18 @@ class FakeRedis:
             return None
         self._store[key] = value
         return True
+
+    async def delete(self, key: str) -> int:
+        return 1 if self._store.pop(key, None) is not None else 0
+
+    async def publish(self, channel: str, message: str) -> int:
+        subs = list(self._subscribers.get(channel, set()))
+        for q in subs:
+            await q.put({"type": "message", "channel": channel, "data": message})
+        return len(subs)
+
+    def pubsub(self) -> FakePubSub:
+        return FakePubSub(self)
 
 
 @pytest.fixture
