@@ -12,6 +12,7 @@ from app.analyzer.dependency_parser import DependencyParser
 from app.analyzer.license_checker import LicenseChecker
 from app.analyzer.osv_client import OSVClient
 from app.core.database import AsyncSessionLocal
+from app.core.redis import get_redis_client
 from app.github.client import GitHubClient
 from app.github.diff_parser import DiffParser
 from app.github.publisher import GitHubReviewPublisher
@@ -23,6 +24,16 @@ from app.review_engine.state import ReviewState
 from app.schemas.dependency import Dependency, LicenseCheckResult, Vulnerability
 
 logger = logging.getLogger("pr_sentinel.worker")
+
+
+async def _get_latest_pr_sha(repo_id: uuid.UUID, pull_number: int) -> str | None:
+    """Fetch the latest recorded head commit SHA for a PR from Redis (fail-open)."""
+    try:
+        redis = await get_redis_client()
+        return await redis.get(f"pr:latest_sha:{repo_id}:{pull_number}")
+    except Exception as exc:
+        logger.warning("Could not read latest PR SHA from Redis: %s", exc)
+        return None
 
 
 async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[str, Any]:
@@ -45,6 +56,26 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
         if not review_run:
             logger.error("ReviewRun with id=%s not found.", run_id)
             return {"status": "error", "message": f"ReviewRun {run_id} not found"}
+
+        if review_run.status == "CANCELLED":
+            logger.info("ReviewRun %s is already CANCELLED; skipping.", run_id)
+            return {"status": "cancelled", "run_id": run_id, "reason": "already_cancelled"}
+
+        latest_sha = await _get_latest_pr_sha(
+            review_run.repository_id, review_run.pull_number
+        )
+        if latest_sha and latest_sha != review_run.commit_sha:
+            logger.info(
+                "ReviewRun %s (sha=%s) superseded by newer commit %s; cancelling.",
+                run_id,
+                review_run.commit_sha[:7],
+                latest_sha[:7],
+            )
+            review_run.status = "CANCELLED"
+            review_run.error_message = f"Superseded by newer commit {latest_sha[:7]}"
+            review_run.completed_at = datetime.now(UTC)
+            await session.commit()
+            return {"status": "cancelled", "run_id": run_id, "reason": "superseded_before_start"}
 
         # Update status to PROCESSING
         review_run.status = "PROCESSING"
@@ -168,7 +199,30 @@ async def process_pull_request_review(ctx: dict[str, Any], run_id: str) -> dict[
                     )
                     session.add(finding_record)
 
-                # 7. Publish Review to GitHub
+                # 7. Check if superseded before publishing to GitHub
+                latest_sha_before_pub = await _get_latest_pr_sha(
+                    repo.id, review_run.pull_number
+                )
+                if latest_sha_before_pub and latest_sha_before_pub != review_run.commit_sha:
+                    logger.info(
+                        "ReviewRun %s (sha=%s) superseded by %s before publishing; skipping GitHub post.",
+                        run_id,
+                        review_run.commit_sha[:7],
+                        latest_sha_before_pub[:7],
+                    )
+                    review_run.status = "CANCELLED"
+                    review_run.error_message = (
+                        f"Superseded by newer commit {latest_sha_before_pub[:7]}"
+                    )
+                    review_run.completed_at = datetime.now(UTC)
+                    await session.commit()
+                    return {
+                        "status": "cancelled",
+                        "run_id": run_id,
+                        "reason": "superseded_before_publish",
+                    }
+
+                # 8. Publish Review to GitHub
                 publisher = GitHubReviewPublisher(gh_client)
                 try:
                     await publisher.publish_review(
