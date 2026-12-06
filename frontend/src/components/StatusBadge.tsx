@@ -31,6 +31,13 @@ export function StatusBadge({ status }: { status: ReviewStatus }) {
           Failed
         </span>
       );
+    case "CANCELLED":
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs text-[11px] font-mono border border-[var(--hairline)] bg-[var(--canvas)] text-[var(--ink-secondary)]">
+          <InkGlyph type="pending" size="sm" />
+          Cancelled
+        </span>
+      );
   }
 }
 

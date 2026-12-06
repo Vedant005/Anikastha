@@ -1,6 +1,6 @@
 export type SeverityLevel = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO";
 export type FindingCategory = "CODE_SECURITY" | "DEPENDENCY_CVE" | "LICENSE";
-export type ReviewStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+export type ReviewStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELLED";
 export type ReviewVerdict = "APPROVE" | "COMMENT" | "REQUEST_CHANGES";
 
 export interface Policy {
