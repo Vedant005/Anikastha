@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
 from app.core.jwt import decode_access_token
-from app.core.redis import get_arq_pool
+from app.core.redis import get_arq_pool, get_redis_client
 from app.models.user import User
 
 security_scheme = HTTPBearer(auto_error=False)
@@ -59,6 +59,7 @@ async def get_current_user(
 __all__ = [
     "get_db",
     "get_arq_pool",
+    "get_redis_client",
     "get_current_user",
     "get_current_user_optional",
 ]
