@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
+    WEBHOOK_DELIVERY_TTL_SECONDS: int = 86400  # 24 hours for X-GitHub-Delivery idempotency
+    PR_DEBOUNCE_SECONDS: int = 5  # Defer window for rapid synchronize pushes
 
     # GitHub App Integration
     GITHUB_APP_ID: str = ""
