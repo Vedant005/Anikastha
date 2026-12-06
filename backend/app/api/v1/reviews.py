@@ -7,11 +7,12 @@ from typing import Annotated
 from arq.connections import ArqRedis
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_arq_pool, get_current_user_optional, get_db
+from app.api.deps import get_arq_pool, get_current_user_optional, get_db, get_redis_client
 from app.models.repository import Repository
 from app.models.review_run import ReviewRun
 from app.models.user import User
@@ -107,6 +108,7 @@ async def rerun_review(
     current_user: Annotated[User | None, Depends(get_current_user_optional)] = None,
     db: AsyncSession = Depends(get_db),
     arq_pool: ArqRedis = Depends(get_arq_pool),
+    redis: Redis = Depends(get_redis_client),
 ):
     """Manually trigger a re-run of an existing PR review."""
     if not current_user:
@@ -135,6 +137,15 @@ async def rerun_review(
     review_run.status = "PENDING"
     review_run.error_message = None
     await db.commit()
+
+    try:
+        await redis.set(
+            f"pr:latest_sha:{review_run.repository_id}:{review_run.pull_number}",
+            review_run.commit_sha,
+            ex=86400,
+        )
+    except Exception:
+        pass
 
     await arq_pool.enqueue_job("process_pull_request_review", run_id=str(review_id))
     return {"status": "queued", "run_id": str(review_id)}
@@ -176,7 +187,7 @@ async def stream_review_events(
             }
             yield f"data: {json.dumps(payload)}\n\n"
 
-            if run.status in ("COMPLETED", "FAILED"):
+            if run.status in ("COMPLETED", "FAILED", "CANCELLED"):
                 break
 
             await asyncio.sleep(1.5)
