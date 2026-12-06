@@ -1,14 +1,25 @@
 import base64
+import logging
 from typing import Any
 
 import httpx
 
+from app.core.config import get_settings
+from app.core.retry import (
+    is_retryable_http_exception,
+    parse_retry_after_seconds,
+    retry_async,
+)
 from app.github.auth import get_installation_access_token
+
+logger = logging.getLogger("pr_sentinel.github.client")
+settings = get_settings()
 
 
 class GitHubClient:
     """
     Async client for GitHub REST API powered by GitHub App Installation Tokens.
+    Includes automatic rate-limit (429 / 403) and transient error backoff retries.
     """
 
     BASE_URL = "https://api.github.com"
@@ -34,40 +45,76 @@ class GitHubClient:
             "User-Agent": "PR-Sentinel-Security-Reviewer",
         }
 
+    async def _request_with_retry(
+        self,
+        method: str,
+        url: str,
+        *,
+        accept: str = "application/vnd.github+json",
+        json_body: dict[str, Any] | None = None,
+        allow_404: bool = False,
+    ) -> httpx.Response:
+        """Execute a GitHub REST request with exponential backoff on rate limits and 5xx."""
+
+        async def _do_request() -> httpx.Response:
+            headers = await self._get_headers(accept=accept)
+            response = await self._client.request(
+                method,
+                url,
+                headers=headers,
+                json=json_body,
+            )
+            if allow_404 and response.status_code == 404:
+                return response
+            response.raise_for_status()
+            return response
+
+        def _get_retry_after(exc: Exception) -> float | None:
+            if isinstance(exc, httpx.HTTPStatusError):
+                return parse_retry_after_seconds(exc.response.headers)
+            return None
+
+        return await retry_async(
+            _do_request,
+            max_retries=settings.HTTP_MAX_RETRIES,
+            base_delay=settings.RETRY_BASE_DELAY_SECONDS,
+            max_delay=settings.RETRY_MAX_DELAY_SECONDS,
+            should_retry=is_retryable_http_exception,
+            get_retry_after=_get_retry_after,
+            logger=logger,
+            operation_name=f"GitHub {method} {url}",
+        )
+
     async def get_pull_request(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
         """Fetch PR metadata."""
-        headers = await self._get_headers()
         url = f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pull_number}"
-        response = await self._client.get(url, headers=headers)
-        response.raise_for_status()
+        response = await self._request_with_retry("GET", url)
         return response.json()
 
     async def get_pull_request_diff(self, owner: str, repo: str, pull_number: int) -> str:
         """Fetch raw unified diff string of the PR."""
-        headers = await self._get_headers(accept="application/vnd.github.v3.diff")
         url = f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pull_number}"
-        response = await self._client.get(url, headers=headers)
-        response.raise_for_status()
+        response = await self._request_with_retry(
+            "GET",
+            url,
+            accept="application/vnd.github.v3.diff",
+        )
         return response.text
 
     async def get_pull_request_files(
         self, owner: str, repo: str, pull_number: int
     ) -> list[dict[str, Any]]:
         """Fetch list of changed files and their patch hunks in the PR."""
-        headers = await self._get_headers()
         url = f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pull_number}/files"
-        response = await self._client.get(url, headers=headers)
-        response.raise_for_status()
+        response = await self._request_with_retry("GET", url)
         return response.json()
 
     async def get_file_content(self, owner: str, repo: str, path: str, ref: str) -> str | None:
         """Fetch and base64 decode a file's content at a specific ref/commit SHA."""
-        headers = await self._get_headers()
         url = f"{self.BASE_URL}/repos/{owner}/{repo}/contents/{path}?ref={ref}"
-        response = await self._client.get(url, headers=headers)
+        response = await self._request_with_retry("GET", url, allow_404=True)
         if response.status_code == 404:
             return None
-        response.raise_for_status()
         data = response.json()
         if data.get("encoding") == "base64" and "content" in data:
             return base64.b64decode(data["content"]).decode("utf-8", errors="replace")
@@ -87,7 +134,6 @@ class GitHubClient:
         Create a GitHub PR review with a summary body and inline comments.
         Each comment: {"path": str, "line": int, "side": "RIGHT", "body": str}
         """
-        headers = await self._get_headers()
         url = f"{self.BASE_URL}/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
         payload: dict[str, Any] = {
             "commit_id": commit_id,
@@ -97,6 +143,5 @@ class GitHubClient:
         if comments:
             payload["comments"] = comments
 
-        response = await self._client.post(url, json=payload, headers=headers)
-        response.raise_for_status()
+        response = await self._request_with_retry("POST", url, json_body=payload)
         return response.json()
