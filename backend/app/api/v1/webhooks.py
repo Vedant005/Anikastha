@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_arq_pool, get_db, get_redis_client
 from app.core.config import get_settings
+from app.core.events import publish_review_event
 from app.core.security import verify_github_signature
 from app.models.policy import Policy
 from app.models.repository import Repository
@@ -215,22 +216,24 @@ async def handle_github_webhook(
         await db.flush()
 
         # Supersede any older PENDING review runs for this same PR
-        await db.execute(
-            update(ReviewRun)
-            .where(
+        superseded_res = await db.execute(
+            select(ReviewRun).where(
                 ReviewRun.repository_id == repo.id,
                 ReviewRun.pull_number == pr_data.number,
                 ReviewRun.status == "PENDING",
                 ReviewRun.id != review_run.id,
             )
-            .values(
-                status="CANCELLED",
-                error_message=f"Superseded by newer commit {pr_data.head.sha[:7]}",
-            )
         )
+        superseded_runs = list(superseded_res.scalars().all())
+        for old_run in superseded_runs:
+            old_run.status = "CANCELLED"
+            old_run.error_message = f"Superseded by newer commit {pr_data.head.sha[:7]}"
 
         await db.commit()
         await db.refresh(review_run)
+
+        for old_run in superseded_runs:
+            await publish_review_event(old_run, redis=redis)
 
         # Record latest commit SHA in Redis for worker-side stale-commit checks
         try:
