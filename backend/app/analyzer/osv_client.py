@@ -3,11 +3,20 @@ from typing import Any
 
 import httpx
 
+from app.core.cache import cache_get_json, cache_set_json
+from app.core.config import get_settings
 from app.schemas.dependency import Dependency, SeverityLevel, Vulnerability
 
 logger = logging.getLogger("pr_sentinel.osv")
+settings = get_settings()
 
+_MAX_LOCAL_CACHE_SIZE = 1024
 _vuln_detail_cache: dict[str, dict[str, Any]] = {}
+
+
+def clear_vuln_cache() -> None:
+    """Clear L1 vulnerability detail cache."""
+    _vuln_detail_cache.clear()
 
 
 class OSVClient:
@@ -93,9 +102,14 @@ class OSVClient:
         return all_vulnerabilities
 
     async def get_vulnerability_details(self, vuln_id: str) -> dict[str, Any] | None:
-        """Fetch detailed advisory information for a specific vulnerability ID with caching."""
+        """Fetch detailed advisory information for a specific vulnerability ID with shared Redis caching."""
         if not vuln_id:
             return None
+
+        redis_key = f"osv:vuln:{vuln_id}"
+        cached = await cache_get_json(redis_key)
+        if isinstance(cached, dict):
+            return cached
 
         if vuln_id in _vuln_detail_cache:
             return _vuln_detail_cache[vuln_id]
@@ -104,6 +118,13 @@ class OSVClient:
             response = await self._client.get(f"{self.BASE_URL}/vulns/{vuln_id}")
             if response.status_code == 200:
                 data = response.json()
+                await cache_set_json(
+                    redis_key,
+                    data,
+                    ttl_seconds=settings.OSV_CACHE_TTL_SECONDS,
+                )
+                if len(_vuln_detail_cache) >= _MAX_LOCAL_CACHE_SIZE:
+                    _vuln_detail_cache.pop(next(iter(_vuln_detail_cache)))
                 _vuln_detail_cache[vuln_id] = data
                 return data
         except Exception as exc:
