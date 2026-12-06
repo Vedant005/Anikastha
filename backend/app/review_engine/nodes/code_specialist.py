@@ -1,8 +1,10 @@
+import asyncio
 import logging
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.core.config import get_settings
 from app.review_engine.llm_factory import LLMFactory
 from app.review_engine.prompts.code_security import (
     CODE_SECURITY_SYSTEM_PROMPT,
@@ -12,10 +14,57 @@ from app.review_engine.prompts.code_security import (
 from app.review_engine.state import RawFinding, ReviewState
 
 logger = logging.getLogger("pr_sentinel.code_specialist")
+settings = get_settings()
+
+
+async def _analyze_hunk(
+    semaphore: asyncio.Semaphore,
+    structured_llm: Any,
+    llm: Any,
+    file_path: str,
+    language: str,
+    h_ctx: dict[str, Any],
+) -> list[RawFinding]:
+    """Analyze a single diff hunk with bounded concurrency."""
+    hunk = h_ctx.get("hunk", {})
+    hunk_lines = hunk.get("lines", [])
+    hunk_text = "\n".join(
+        f"{'+' if line_item.get('type') == 'add' else ('-' if line_item.get('type') == 'delete' else ' ')}{line_item.get('content', '')}"
+        for line_item in hunk_lines
+    )
+    surrounding_code = h_ctx.get("surrounding_code", "")
+
+    user_prompt = format_code_security_prompt(
+        file_path=file_path,
+        hunk_text=hunk_text,
+        surrounding_code=surrounding_code,
+        language=language,
+    )
+    messages = [
+        SystemMessage(content=CODE_SECURITY_SYSTEM_PROMPT),
+        HumanMessage(content=user_prompt),
+    ]
+
+    async with semaphore:
+        try:
+            if structured_llm is not None:
+                response: CodeSecurityReport = await structured_llm.ainvoke(messages)
+                findings: list[RawFinding] = []
+                for finding in response.findings:
+                    finding.file_path = file_path
+                    findings.append(finding)
+                return findings
+            elif llm is not None:
+                res = await llm.ainvoke(messages)
+                logger.debug("Raw LLM response: %s", res.content)
+        except Exception as exc:
+            logger.error("Error running code_specialist on %s: %s", file_path, exc)
+
+    return []
 
 
 async def code_specialist_node(state: ReviewState) -> dict[str, Any]:
-    """LangGraph node: Analyzes modified code hunks for OWASP security vulnerabilities."""
+    """LangGraph node: Analyzes modified code hunks concurrently for OWASP security vulnerabilities."""
     file_contexts = state.get("file_contexts", [])
     raw_findings: list[RawFinding] = list(state.get("raw_findings", []))
 
@@ -31,50 +80,45 @@ async def code_specialist_node(state: ReviewState) -> dict[str, Any]:
         llm = None
         structured_llm = None
 
+    if llm is None and structured_llm is None:
+        logger.warning("Skipping code_specialist_node because LLM client is unavailable.")
+        return {"raw_findings": raw_findings}
+
+    hunk_tasks: list[tuple[str, str, dict[str, Any]]] = []
     for f_ctx in file_contexts:
         file_path = f_ctx.get("file_path", "")
         language = f_ctx.get("language", "unknown")
-        hunk_contexts = f_ctx.get("hunk_contexts", [])
+        for h_ctx in f_ctx.get("hunk_contexts", []):
+            hunk_tasks.append((file_path, language, h_ctx))
 
-        for h_ctx in hunk_contexts:
-            hunk = h_ctx.get("hunk", {})
-            hunk_lines = hunk.get("lines", [])
-            hunk_text = "\n".join(
-                f"{'+' if line_item.get('type') == 'add' else ('-' if line_item.get('type') == 'delete' else ' ')}{line_item.get('content', '')}"
-                for line_item in hunk_lines
-            )
-            surrounding_code = h_ctx.get("surrounding_code", "")
+    if not hunk_tasks:
+        return {"raw_findings": raw_findings}
 
-            user_prompt = format_code_security_prompt(
+    if len(hunk_tasks) > settings.MAX_HUNKS_PER_PR:
+        logger.warning(
+            "PR has %d hunks, capping code_specialist analysis at MAX_HUNKS_PER_PR=%d.",
+            len(hunk_tasks),
+            settings.MAX_HUNKS_PER_PR,
+        )
+        hunk_tasks = hunk_tasks[: settings.MAX_HUNKS_PER_PR]
+
+    semaphore = asyncio.Semaphore(settings.LLM_HUNK_CONCURRENCY)
+    results = await asyncio.gather(
+        *[
+            _analyze_hunk(
+                semaphore=semaphore,
+                structured_llm=structured_llm,
+                llm=llm,
                 file_path=file_path,
-                hunk_text=hunk_text,
-                surrounding_code=surrounding_code,
                 language=language,
+                h_ctx=h_ctx,
             )
+            for file_path, language, h_ctx in hunk_tasks
+        ]
+    )
 
-            try:
-                if structured_llm:
-                    response: CodeSecurityReport = await structured_llm.ainvoke(
-                        [
-                            SystemMessage(content=CODE_SECURITY_SYSTEM_PROMPT),
-                            HumanMessage(content=user_prompt),
-                        ]
-                    )
-                    for finding in response.findings:
-                        # Ensure file path is accurate
-                        finding.file_path = file_path
-                        raw_findings.append(finding)
-                else:
-                    # Fallback invocation
-                    res = await llm.ainvoke(
-                        [
-                            SystemMessage(content=CODE_SECURITY_SYSTEM_PROMPT),
-                            HumanMessage(content=user_prompt),
-                        ]
-                    )
-                    logger.debug("Raw LLM response: %s", res.content)
-            except Exception as exc:
-                logger.error("Error running code_specialist on %s: %s", file_path, exc)
+    for hunk_findings in results:
+        raw_findings.extend(hunk_findings)
 
     logger.info("Code specialist node finished. Total raw findings: %d", len(raw_findings))
     return {"raw_findings": raw_findings}
