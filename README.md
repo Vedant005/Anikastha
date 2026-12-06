@@ -10,7 +10,10 @@ Anikastha is an autonomous, context-aware security code reviewer that intercepts
 
 ## Key Capabilities
 
-- **Sub-Second Webhook Ingestion**: Verifies GitHub HMAC-SHA256 signatures in constant time and offloads review jobs to an asynchronous ARQ/Redis queue in <500ms.
+- **Sub-Second Webhook Ingestion & Deduplication**: Verifies GitHub HMAC-SHA256 signatures in constant time, filters duplicate `X-GitHub-Delivery` events via Redis, debounces rapid `synchronize` pushes, supersedes stale `PENDING` runs, and offloads review jobs to an asynchronous ARQ/Redis queue in <500ms.
+- **Parallel File & AI Hunk Analysis**: Fetches modified PR files concurrently, skips AST scanning on lockfiles/minified bundles, batches OSV.dev & license checks, and analyzes diff hunks in parallel with configurable concurrency caps.
+- **Shared Redis Caching & Push-Based Live Updates**: Shares GitHub installation tokens, OSV.dev advisories, and SPDX license lookups across all workers in Redis, and streams live review progress to the dashboard via **Redis Pub/Sub** SSE (zero DB polling while waiting).
+- **Rate-Limit Resilience & LLM Fallback**: Automatically retries transient `429` / rate-limited `403` / `5xx` errors from GitHub and AI providers using exponential backoff + jitter (honoring `Retry-After` and `X-RateLimit-Reset`), with optional fallback to a secondary LLM provider.
 - **AST-Aware Code Context**: Leverages **Tree-sitter** (Python & TypeScript/JavaScript) to parse enclosing functions, classes, decorators, and imports surrounding modified diff hunks.
 - **OSV.dev CVE & License Auditing**: Analyzes modified package manifests (`requirements.txt`, `pyproject.toml`, `package.json`) against the OSV.dev batch vulnerability database and verifies SPDX license compliance.
 - **Multi-Agent Review Pipeline (LangGraph)**:
@@ -30,12 +33,12 @@ Anikastha is an autonomous, context-aware security code reviewer that intercepts
 ```mermaid
 flowchart TD
     GH[GitHub PR Event] -->|Webhook POST /api/v1/webhooks/github| API[FastAPI Ingestion Engine]
-    API -->|1. HMAC Verification| SEC[Security / Auth Guard]
-    API -->|2. Enqueue Job| REDIS[(Redis Queue & Cache)]
+    API -->|1. HMAC & Dedup Check| SEC[Security / Auth Guard]
+    API -->|2. Debounce & Enqueue| REDIS[(Redis Queue, Cache & Pub/Sub)]
     API -->|3. Immediate 202 Accepted| GH
 
     WORKER[ARQ Background Worker] -->|Pulls Job| REDIS
-    WORKER -->|Fetch Diffs & Files| GH_CLIENT[GitHub API Client]
+    WORKER -->|Parallel File Fetch & Retries| GH_CLIENT[GitHub API Client]
 
     subgraph Analysis_Engine [Code & Dependency Analysis Engine]
         GH_CLIENT --> DIFF_P[Git Diff & Hunk Parser]
@@ -57,9 +60,11 @@ flowchart TD
     GH_PUB -->|"POST /pulls/{id}/reviews"| GH
 
     WORKER -->|Persist Results| DB[(PostgreSQL Database)]
+    WORKER -->|Push Status Events| REDIS
 
     subgraph Frontend_App [Next.js Dashboard]
         DASH[Next.js + Tailwind v4 + Zustand UI] -->|REST / SSE /api/v1/reviews| API
+        REDIS -->|Pub/Sub Push| API
         DB --> API
     end
 ```
@@ -99,16 +104,16 @@ Anikastha/
 │   ├── alembic/               # Database migration scripts
 │   ├── app/
 │   │   ├── main.py            # FastAPI entrypoint, CORS, lifespan, SSE & MCP routes
-│   │   ├── core/              # Config (Pydantic v2), DB session, Redis pool, HMAC
+│   │   ├── core/              # Config (Pydantic v2), DB session, Redis pool, shared cache, Pub/Sub events, retry/backoff, HMAC
 │   │   ├── models/            # SQLAlchemy declarative models (Repository, Policy, ReviewRun, Finding)
 │   │   ├── schemas/           # Pydantic DTOs & validation models
-│   │   ├── api/v1/            # API endpoints: Webhooks, Reviews (with SSE), Repositories
-│   │   ├── github/            # GitHub App JWT auth, REST client, diff parser, publisher
-│   │   ├── analyzer/          # Tree-sitter AST parser, OSV.dev client, license compliance
-│   │   ├── review_engine/     # LangGraph workflow, nodes, prompts, multi-provider LLM factory
+│   │   ├── api/v1/            # API endpoints: Webhooks, Reviews (with Redis Pub/Sub SSE), Repositories, Auth
+│   │   ├── github/            # GitHub App JWT auth (Redis-cached), REST client (with retries), diff parser, publisher
+│   │   ├── analyzer/          # Tree-sitter AST parser, OSV.dev client & license compliance (Redis-cached)
+│   │   ├── review_engine/     # LangGraph workflow, parallel specialist nodes, prompts, multi-provider LLM factory + fallback
 │   │   ├── mcp/               # Model Context Protocol server (stdio/SSE), tools, resources & client
 │   │   └── worker/            # ARQ background worker & review processing task
-│   └── tests/                 # Unit and integration test suite (74 passing tests)
+│   └── tests/                 # Unit and integration test suite (91 passing tests)
 │
 ├── mcp_configs/               # IDE configuration templates (Cursor, Claude Desktop, Windsurf, VS Code)
 │   ├── README.md              # Cross-IDE setup guide
@@ -242,6 +247,24 @@ Anikastha features a unified **Multi-Provider LLM Factory** (`app/review_engine/
 | **Hugging Face**                  | `huggingface`          | `HUGGINGFACE_API_KEY`         | `meta-llama/Llama-3.3-70B-Instruct` |
 | **Custom / Local (vLLM, Ollama)** | `custom`               | `LLM_BASE_URL`                | Configurable                        |
 
+### High-Traffic & Resilience Tuning
+
+| Environment Variable | Default | Description |
+| :--- | :--- | :--- |
+| `WEBHOOK_DELIVERY_TTL_SECONDS` | `86400` | TTL (seconds) for `X-GitHub-Delivery` duplicate webhook filtering in Redis |
+| `PR_DEBOUNCE_SECONDS` | `5` | Defer window (seconds) for rapid `synchronize` pushes on the same PR |
+| `GITHUB_FETCH_CONCURRENCY` | `10` | Max concurrent `get_file_content` calls per PR |
+| `LLM_HUNK_CONCURRENCY` | `5` | Max concurrent LLM hunk analysis calls per PR |
+| `MAX_HUNKS_PER_PR` | `100` | Safety cap on total hunks analyzed by the code specialist per PR |
+| `OSV_CACHE_TTL_SECONDS` | `21600` | Shared Redis cache TTL (6 hours) for OSV.dev vulnerability details |
+| `LICENSE_CACHE_TTL_SECONDS` | `86400` | Shared Redis cache TTL (24 hours) for SPDX package license lookups |
+| `HTTP_MAX_RETRIES` | `3` | Max retry attempts for rate-limited (`429`/`403`) or transient GitHub HTTP calls |
+| `LLM_MAX_RETRIES` | `3` | Max retry attempts for rate-limited or transient LLM provider calls |
+| `RETRY_BASE_DELAY_SECONDS` | `1.0` | Initial exponential backoff delay (seconds) |
+| `RETRY_MAX_DELAY_SECONDS` | `30.0` | Maximum backoff delay cap (seconds) |
+| `LLM_FALLBACK_PROVIDER` | `""` | Optional secondary LLM provider (e.g., `openai`, `groq`) if primary fails |
+| `LLM_FALLBACK_MODEL` | `""` | Optional model override for `LLM_FALLBACK_PROVIDER` |
+
 ---
 
 ## Model Context Protocol (MCP) Integration
@@ -329,7 +352,7 @@ cd backend
 pytest -v --cov=app --cov-report=term-missing
 ```
 
-_Current test suite: **74 passed tests** covering AST parsing, git diff coordinate validation, OSV.dev batch queries, LangGraph review pipelines, GitHub comment publishing, webhooks, Model Context Protocol (MCP) server tools, and REST/SSE endpoints._
+_Current test suite: **91 passed tests** covering AST parsing, git diff coordinate validation, OSV.dev batch queries, LangGraph review pipelines, parallel file/hunk processing, shared Redis caching, Redis Pub/Sub SSE streaming, GitHub/LLM rate-limit retries & fallback, GitHub comment publishing, webhook deduplication & debouncing, Model Context Protocol (MCP) server tools, and REST/SSE endpoints._
 
 ### Code Quality (Ruff)
 
