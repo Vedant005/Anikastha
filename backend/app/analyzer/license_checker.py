@@ -3,9 +3,12 @@ from typing import Any
 
 import httpx
 
+from app.core.cache import cache_get_json, cache_set_json
+from app.core.config import get_settings
 from app.schemas.dependency import Dependency, LicenseCategory, LicenseCheckResult
 
 logger = logging.getLogger("pr_sentinel.license")
+settings = get_settings()
 
 # Standard license classifications
 PERMISSIVE_LICENSES = {
@@ -43,7 +46,13 @@ STRONG_COPYLEFT_LICENSES = {
     "OSL-3.0",
 }
 
+_MAX_LOCAL_CACHE_SIZE = 1024
 _license_cache: dict[str, str] = {}
+
+
+def clear_license_cache() -> None:
+    """Clear L1 license cache."""
+    _license_cache.clear()
 
 
 class LicenseChecker:
@@ -106,8 +115,14 @@ class LicenseChecker:
         return results
 
     async def resolve_package_license(self, dep: Dependency) -> str:
-        """Fetch package license from registry metadata or cache."""
+        """Fetch package license from shared Redis cache, L1 fallback, or registry metadata."""
         cache_key = f"{dep.ecosystem}:{dep.name.lower()}"
+        redis_key = f"license:spdx:{cache_key}"
+
+        cached = await cache_get_json(redis_key)
+        if isinstance(cached, str) and cached:
+            return cached
+
         if cache_key in _license_cache:
             return _license_cache[cache_key]
 
@@ -121,6 +136,13 @@ class LicenseChecker:
             logger.debug("Could not resolve license for %s: %s", dep.name, exc)
 
         cleaned_license = self._normalize_spdx(license_str)
+        await cache_set_json(
+            redis_key,
+            cleaned_license,
+            ttl_seconds=settings.LICENSE_CACHE_TTL_SECONDS,
+        )
+        if len(_license_cache) >= _MAX_LOCAL_CACHE_SIZE:
+            _license_cache.pop(next(iter(_license_cache)))
         _license_cache[cache_key] = cleaned_license
         return cleaned_license
 
