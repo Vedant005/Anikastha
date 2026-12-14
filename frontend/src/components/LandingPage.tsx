@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserAuthControl } from "./UserAuthControl";
+import { DashboardMockup } from "./DashboardMockup";
 import {
   Shield,
   Terminal,
@@ -165,6 +166,9 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
           </div>
         </div>
       </section>
+
+      {/* 2.5 INTERACTIVE DASHBOARD MOCKUP SHOWCASE */}
+      <DashboardMockup onOpenConsole={onOpenConsole} />
 
       {/* 3. INTERACTIVE LIVE TERMINAL SIMULATION */}
       <section
