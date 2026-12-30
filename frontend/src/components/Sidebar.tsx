@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { InkGlyph } from "./InkGlyph";
+import { BrandLogo } from "./BrandLogo";
 import { useReviewStore } from "@/store/useReviewStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useSidebar } from "./SidebarContext";
@@ -71,9 +72,7 @@ export function Sidebar() {
         <div className="p-3.5 border-b border-[var(--hairline)] flex-shrink-0">
           <div className="flex items-center justify-between p-1.5 rounded-sm hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-6 h-6 rounded-sm bg-[var(--ink-primary)] text-[var(--canvas)] flex items-center justify-center font-mono font-bold text-xs flex-shrink-0">
-                A
-              </div>
+              <BrandLogo className="w-6 h-6 flex-shrink-0" />
               <div className="min-w-0 flex flex-col">
                 <span className="text-xs font-semibold tracking-tight truncate leading-tight">
                   ANIKASTHA

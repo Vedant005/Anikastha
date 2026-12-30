@@ -30,7 +30,7 @@ export function HeroCard({ latestReview, repoName }: HeroCardProps) {
             No Pull Request Reviews Yet
           </div>
           <p className="text-[11px] text-[var(--ink-muted)] mt-1 font-mono max-w-md mx-auto">
-            Connect a GitHub repository or open a Pull Request. PR-Sentinel will
+            Connect a GitHub repository or open a Pull Request. Anikastha will
             automatically trigger the multi-agent security pipeline.
           </p>
         </div>
@@ -68,7 +68,7 @@ export function HeroCard({ latestReview, repoName }: HeroCardProps) {
               Current Security Audit
             </span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-xs border border-[var(--hairline)] bg-[var(--canvas)] text-[var(--ink-secondary)]">
-              {repoName || "PR-Sentinel / core"}
+              {repoName || "Anikastha / core"}
             </span>
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-xs border border-[var(--hairline)] bg-[var(--canvas)] text-[var(--ink-secondary)]">
               PR #{latestReview.pull_number}

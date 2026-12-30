@@ -18,7 +18,7 @@ export function BottomSplit({
   // Resolve repository full name
   const getRepoName = (repoId: string) => {
     const r = repositories.find((x) => x.id === repoId);
-    return r ? r.full_name : "pr-sentinel/monitored-repo";
+    return r ? r.full_name : "anikastha/monitored-repo";
   };
 
   const activeReview = failedReview || (reviews.length > 0 ? reviews[0] : null);
@@ -194,7 +194,7 @@ export function BottomSplit({
             ) : (
               <>
                 <div className="text-[var(--ink-muted)]">
-                  [{now.toISOString()}] [daemon] PR-Sentinel security daemon
+                  [{now.toISOString()}] [daemon] Anikastha security daemon
                   initialized and active.
                 </div>
                 <div>

@@ -67,7 +67,7 @@ export function PolicyForm({
           Repository Review &amp; Verdict Policy
         </h3>
         <p className="text-xs text-[var(--ink-secondary)] mt-1 font-mono">
-          Configure how PR-Sentinel evaluates security findings and gates GitHub PR merges.
+          Configure how Anikastha evaluates security findings and gates GitHub PR merges.
         </p>
       </div>
 

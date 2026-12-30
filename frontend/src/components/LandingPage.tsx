@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ThemeToggle } from "./ThemeToggle";
 import { UserAuthControl } from "./UserAuthControl";
 import { DashboardMockup } from "./DashboardMockup";
+import { BrandLogo } from "./BrandLogo";
 import {
   Shield,
   Terminal,
@@ -43,9 +44,7 @@ export function LandingPage({ onOpenConsole }: { onOpenConsole?: () => void }) {
       <header className="sticky top-0 z-30 bg-[var(--surface)] border-b border-[var(--hairline)] px-4 sm:px-8 py-3 flex items-center justify-between gap-4">
         {/* Brand identity */}
         <div className="flex items-center gap-3">
-          <div className="w-7 h-7 rounded-sm border border-[var(--hairline)] bg-[var(--ink-primary)] text-[var(--canvas)] flex items-center justify-center font-mono font-bold text-xs tracking-tighter">
-            PS
-          </div>
+          <BrandLogo className="w-7 h-7 flex-shrink-0" />
           <div className="flex items-center gap-2">
             <span className="font-semibold text-sm tracking-tight text-[var(--ink-primary)]">
               Anikastha

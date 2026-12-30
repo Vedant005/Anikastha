@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { BrandLogo } from "./BrandLogo";
 import {
   GitPullRequest,
   FolderGit2,
@@ -272,9 +273,7 @@ export function DashboardMockup({
             <div className="p-3 space-y-4">
               <div className="flex items-center justify-between p-1.5 rounded-sm border border-[var(--hairline)] bg-[var(--canvas)]">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-5 h-5 rounded-xs bg-[var(--ink-primary)] text-[var(--canvas)] flex items-center justify-center font-mono font-bold text-[10px]">
-                    A
-                  </div>
+                  <BrandLogo className="w-5 h-5 flex-shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold tracking-tight leading-none truncate">
                       ANIKASTHA
