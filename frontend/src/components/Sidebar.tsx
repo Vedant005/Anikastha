@@ -70,8 +70,13 @@ export function Sidebar() {
       <div className="flex-1 overflow-y-auto min-h-0 flex flex-col">
         {/* Workspace Switcher */}
         <div className="p-3.5 border-b border-[var(--hairline)] flex-shrink-0">
-          <div className="flex items-center justify-between p-1.5 rounded-sm hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center justify-between p-1.5 rounded-sm hover:bg-[var(--surface-subtle)] transition-colors">
+            <Link
+              href="/landing"
+              onClick={closeSidebar}
+              className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+              title="Go to landing page"
+            >
               <BrandLogo className="w-6 h-6 flex-shrink-0" />
               <div className="min-w-0 flex flex-col">
                 <span className="text-xs font-semibold tracking-tight truncate leading-tight">
@@ -81,7 +86,7 @@ export function Sidebar() {
                   workspace
                 </span>
               </div>
-            </div>
+            </Link>
             <div className="flex items-center gap-1">
               <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] flex-shrink-0" />
               {/* Mobile Close Button */}
