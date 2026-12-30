@@ -22,12 +22,19 @@ export const metadata: Metadata = {
     url: "https://anikastha.vercel.app",
     type: "website",
     siteName: "Anikastha",
+    images: [
+      {
+        url: "/og-preview.png",
+        alt: "Anikastha — Autonomous GitHub PR Security Reviewer",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "Anikastha | Autonomous GitHub Security Reviewer",
     description:
       "Zero-hallucination security reviews & code intelligence for GitHub Pull Requests.",
+    images: ["/og-preview.png"],
   },
 };
 
