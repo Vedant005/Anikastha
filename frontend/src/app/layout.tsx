@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { Analytics } from "@vercel/analytics/next";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { SidebarProvider } from "@/components/SidebarContext";
 import { Sidebar } from "@/components/Sidebar";
@@ -47,6 +48,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen bg-[var(--canvas)] text-[var(--ink-primary)] antialiased">
         <ThemeProvider>
+          <Analytics />
           <SidebarProvider>
             <div className="min-h-screen flex flex-col lg:flex-row w-full">
               <Sidebar />
