@@ -5,9 +5,30 @@ import { SidebarProvider } from "@/components/SidebarContext";
 import { Sidebar } from "@/components/Sidebar";
 
 export const metadata: Metadata = {
-  title: "PR-Sentinel | Autonomous GitHub Security Reviewer",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL || "https://anikastha.vercel.app"
+  ),
+  title: "Anikastha | Autonomous GitHub Security Reviewer",
   description:
-    "Autonomous AI-Powered GitHub Pull Request security reviewer dashboard.",
+    "Autonomous AI-powered GitHub Pull Request security reviewer with Tree-sitter AST analysis, OSV.dev CVE auditing, and adversarial LangGraph verification.",
+  icons: {
+    icon: "/logo.svg",
+    apple: "/logo.svg",
+  },
+  openGraph: {
+    title: "Anikastha | Autonomous GitHub Security Reviewer",
+    description:
+      "Zero-hallucination security reviews & code intelligence. Intercepts PRs in <500ms with Tree-sitter AST, OSV.dev CVEs, and LangGraph verification.",
+    url: "https://anikastha.vercel.app",
+    type: "website",
+    siteName: "Anikastha",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Anikastha | Autonomous GitHub Security Reviewer",
+    description:
+      "Zero-hallucination security reviews & code intelligence for GitHub Pull Requests.",
+  },
 };
 
 export default function RootLayout({
